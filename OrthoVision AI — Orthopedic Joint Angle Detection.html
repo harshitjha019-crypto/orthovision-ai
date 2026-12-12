@@ -1,0 +1,1482 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OrthoVision AI — Orthopedic Joint Angle Detection & Motion Analysis</title>
+
+  <!-- Google Fonts: Inter & JetBrains Mono for crisp clinical telemetry -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            clinical: {
+              bg: '#0b1220',
+              card: '#111c30',
+              cardHover: '#16243d',
+              border: '#1e3050',
+              cyan: '#06b6d4',
+              emerald: '#10b981',
+              amber: '#f59e0b',
+              rose: '#f43f5e',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- MediaPipe Pose from jsDelivr CDN (with graceful offline fallback in JS) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+
+  <style>
+    body {
+      background-color: #0b1220;
+      color: #e2e8f0;
+      font-family: 'Inter', sans-serif;
+      overflow-x: hidden;
+    }
+
+    /* Glassmorphic clinical cards */
+    .glass-card {
+      background: rgba(17, 28, 48, 0.85);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(30, 48, 80, 0.9);
+      box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.55);
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0b1220;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e3050;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #06b6d4;
+    }
+
+    /* Range slider styling */
+    input[type="range"] {
+      accent-color: #06b6d4;
+    }
+
+    /* Pulse animation for live status dot */
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+      70% { transform: scale(1); box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    }
+    .pulse-live {
+      animation: pulseRing 2s infinite;
+    }
+
+    /* Print styles for Clinical Report Modal */
+    @media print {
+      body * {
+        visibility: hidden !important;
+      }
+      #printReportArea, #printReportArea * {
+        visibility: visible !important;
+      }
+      #printReportArea {
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 100% !important;
+        background: #ffffff !important;
+        color: #0f172a !important;
+        padding: 24px !important;
+        box-shadow: none !important;
+        border: none !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-cyan-500/30 selection:text-cyan-200">
+
+  <!-- ==================== TOP HEADER BAR ==================== -->
+  <header class="sticky top-0 z-30 border-b border-clinical-border bg-clinical-bg/90 backdrop-blur-md">
+    <div class="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Brand Identity -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-emerald-500 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+          <!-- Custom Orthopedic Joint SVG Icon -->
+          <svg class="w-6 h-6 text-slate-950" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 3v6" />
+            <path d="M12 15l5 5" />
+            <path d="M12 15l-2 6" />
+            <path d="M16 9a5 5 0 0 1 1 5" stroke-dasharray="2 2" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-white flex items-center gap-2">
+            OrthoVision <span class="text-cyan-400">AI</span>
+            <span class="hidden sm:inline-block text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">Clinical v2.4</span>
+          </h1>
+          <p class="text-xs text-slate-400">Orthopedic Joint Angle Detection & Motion Analysis System</p>
+        </div>
+      </div>
+
+      <!-- Mode Switcher Tabs -->
+      <div class="flex items-center bg-slate-900/90 p-1 rounded-xl border border-clinical-border">
+        <button id="modeCameraBtn" onclick="switchMode('camera')" class="px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-400 hover:text-white flex items-center gap-1.5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+          Live Camera
+        </button>
+        <button id="modeDemoBtn" onclick="switchMode('demo')" class="px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1.5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><path d="M12 7v6l4 4m-4-4l-4 4"/></svg>
+          Demo Simulator
+        </button>
+        <button id="modeUploadBtn" onclick="switchMode('upload')" class="px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-400 hover:text-white flex items-center gap-1.5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Image / Video
+        </button>
+      </div>
+
+      <!-- Status Indicator Pill -->
+      <div class="flex items-center gap-2.5">
+        <div id="statusPill" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-medium">
+          <span id="statusDot" class="w-2 h-2 rounded-full bg-emerald-400 pulse-live"></span>
+          <span id="statusText">Demo Simulator Active</span>
+        </div>
+        <span id="fpsBadge" class="hidden md:inline-block font-mono text-xs text-slate-400 bg-slate-900/80 px-2.5 py-1.5 rounded-lg border border-clinical-border">60 FPS</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== INLINE NOTIFICATION BANNER (NO ALERT()) ==================== -->
+  <div id="toastBanner" class="hidden fixed bottom-5 right-5 z-50 max-w-sm glass-card border-cyan-500/40 rounded-xl p-4 shadow-2xl transition-all">
+    <div class="flex items-start gap-3">
+      <div id="toastIcon" class="w-8 h-8 rounded-lg bg-cyan-500/20 text-cyan-400 flex items-center justify-center shrink-0">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+      </div>
+      <div class="flex-1">
+        <h4 id="toastTitle" class="text-sm font-semibold text-white">Notification</h4>
+        <p id="toastMessage" class="text-xs text-slate-300 mt-0.5">Message details here.</p>
+      </div>
+      <button onclick="hideToast()" class="text-slate-400 hover:text-white p-1">✕</button>
+    </div>
+  </div>
+
+  <!-- ==================== MAIN WORKSPACE ==================== -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+    <!-- ==================== LEFT COLUMN: CAMERA / AI CANVAS VIEWPORT (7 COLS) ==================== -->
+    <section class="lg:col-span-7 flex flex-col gap-4">
+
+      <!-- Main Viewport Card -->
+      <div class="glass-card rounded-2xl overflow-hidden flex flex-col">
+        <!-- Viewport Top Toolbar -->
+        <div class="px-4 py-3 border-b border-clinical-border flex flex-wrap items-center justify-between gap-2 bg-slate-900/50">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-semibold uppercase tracking-wider text-cyan-400">Optical Kinematics Feed</span>
+            <span id="viewportSubBadge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">33 Keypoints</span>
+          </div>
+
+          <!-- Mode-Specific Quick Controls -->
+          <div class="flex flex-wrap items-center gap-2">
+            <!-- Demo Exercise Selector (visible in Demo mode) -->
+            <div id="demoControls" class="flex items-center gap-1.5">
+              <select id="demoExerciseSelect" onchange="setDemoExercise(this.value)" class="bg-slate-900 border border-clinical-border text-xs text-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-cyan-500">
+                <option value="squat">Exercise: Clinical Squat</option>
+                <option value="kneeFlexion">Exercise: Seated Knee Flexion</option>
+                <option value="armRaise">Exercise: Shoulder Abduction</option>
+                <option value="manual">Interactive: Drag Keypoints</option>
+              </select>
+              <button id="demoPauseBtn" onclick="toggleDemoPause()" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-clinical-border transition">
+                Pause
+              </button>
+            </div>
+
+            <!-- Camera Controls (visible in Camera mode) -->
+            <div id="cameraControls" class="hidden flex items-center gap-1.5">
+              <button id="startStopCamBtn" onclick="toggleCamera()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">
+                Start Camera
+              </button>
+              <button onclick="switchFacingMode()" title="Switch Front/Back Camera" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-clinical-border transition">
+                Flip Cam
+              </button>
+              <button id="mirrorBtn" onclick="toggleMirror()" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 transition">
+                Mirror: ON
+              </button>
+            </div>
+
+            <!-- Upload Controls (visible in Upload mode) -->
+            <div id="uploadControls" class="hidden flex items-center gap-1.5">
+              <label class="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white transition">
+                Choose Image / Video
+                <input id="mediaUploadInput" type="file" accept="image/*,video/*" class="hidden" onchange="handleMediaUpload(event)" />
+              </label>
+            </div>
+
+            <!-- Universal Toggles -->
+            <button id="skeletonToggleBtn" onclick="toggleSkeleton()" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 transition">
+              Skeleton: ON
+            </button>
+            <button id="freezeBtn" onclick="toggleFreezeFrame()" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-clinical-border transition">
+              Freeze
+            </button>
+          </div>
+        </div>
+
+        <!-- Responsive Canvas Container -->
+        <div id="canvasContainer" class="relative w-full aspect-[16/10] sm:aspect-[16/9] bg-[#070c16] overflow-hidden select-none">
+          <!-- Hidden Video & Image elements used as MediaPipe sources -->
+          <video id="webcamVideo" class="hidden" playsinline muted></video>
+          <video id="uploadedVideo" class="hidden" playsinline loop muted controls></video>
+          <img id="uploadedImage" class="hidden" alt="Uploaded clinical frame" />
+
+          <!-- Primary Output Canvas -->
+          <canvas id="poseCanvas" class="w-full h-full block cursor-crosshair"></canvas>
+
+          <!-- Overlay Hint for Interactive Drag Mode -->
+          <div id="dragHintBadge" class="hidden absolute top-3 left-3 px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-xs font-medium backdrop-blur-md pointer-events-none">
+            Drag any glowing joint node to inspect real-time angles
+          </div>
+
+          <!-- Freeze Frame Indicator -->
+          <div id="freezeBadge" class="hidden absolute top-3 right-3 px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-400/60 text-amber-300 text-xs font-bold tracking-wide backdrop-blur-md">
+            FROZEN FRAME
+          </div>
+
+          <!-- Upload Empty State -->
+          <div id="uploadPlaceholder" class="hidden absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-950/70">
+            <div class="w-14 h-14 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400 mb-3">
+              <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <h3 class="text-base font-semibold text-white">Upload Patient Photo or Video</h3>
+            <p class="text-xs text-slate-400 max-w-sm mt-1">Select a clinical photo or exercise video clip to run MediaPipe 33-keypoint orthopedic joint angle detection.</p>
+          </div>
+        </div>
+
+        <!-- Bottom Calibration & Smoothing Bar -->
+        <div class="px-4 py-3 border-t border-clinical-border bg-slate-900/40 flex flex-wrap items-center justify-between gap-4">
+          <!-- Focus Joint Selector -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-xs font-medium text-slate-400 mr-1">Focus Joint:</span>
+            <button onclick="setFocusJoint('full')" data-focus="full" class="focus-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 transition">Full Body</button>
+            <button onclick="setFocusJoint('knee')" data-focus="knee" class="focus-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800/80 text-slate-400 hover:text-white border border-clinical-border transition">Knee</button>
+            <button onclick="setFocusJoint('hip')" data-focus="hip" class="focus-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800/80 text-slate-400 hover:text-white border border-clinical-border transition">Hip</button>
+            <button onclick="setFocusJoint('shoulder')" data-focus="shoulder" class="focus-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800/80 text-slate-400 hover:text-white border border-clinical-border transition">Shoulder</button>
+            <button onclick="setFocusJoint('elbow')" data-focus="elbow" class="focus-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800/80 text-slate-400 hover:text-white border border-clinical-border transition">Elbow</button>
+          </div>
+
+          <!-- EMA Smoothing Slider -->
+          <div class="flex items-center gap-2.5">
+            <label for="smoothingSlider" class="text-xs text-slate-400 whitespace-nowrap">EMA Smoothing:</label>
+            <input id="smoothingSlider" type="range" min="0" max="0.9" step="0.05" value="0.35" class="w-24 sm:w-28 h-1.5 bg-slate-700 rounded-lg cursor-pointer" oninput="updateSmoothing(this.value)" />
+            <span id="smoothingValue" class="font-mono text-xs text-cyan-300 w-8">0.35</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Real-Time Angle vs. Time Telemetry Chart Card -->
+      <div class="glass-card rounded-2xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 class="text-sm font-bold text-white flex items-center gap-2">
+              Real-Time Kinematics Graph
+              <span id="chartJointLabel" class="text-xs font-mono font-medium text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/20">Knee Flexion</span>
+            </h2>
+            <p class="text-[11px] text-slate-400">Live Left vs. Right angular trajectory with shaded normal orthopedic ROM band</p>
+          </div>
+          <div class="flex items-center gap-4 text-xs">
+            <span class="flex items-center gap-1.5 text-cyan-300"><span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span> Left</span>
+            <span class="flex items-center gap-1.5 text-emerald-300"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Right</span>
+            <span class="flex items-center gap-1.5 text-slate-400"><span class="w-3 h-2 rounded-sm bg-emerald-500/20 border border-emerald-500/40"></span> Normal ROM</span>
+          </div>
+        </div>
+        <div class="w-full h-44 sm:h-48 relative rounded-xl bg-slate-950/70 border border-clinical-border overflow-hidden">
+          <canvas id="telemetryChart" class="w-full h-full block"></canvas>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ==================== RIGHT COLUMN: CLINICAL DASHBOARD & ANALYTICS (5 COLS) ==================== -->
+    <aside class="lg:col-span-5 flex flex-col gap-4">
+
+      <!-- Patient Session Metadata & Actions Card -->
+      <div class="glass-card rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Clinical Session Profile</h2>
+          <span class="text-[11px] font-mono text-slate-500" id="sessionTimestamp">--</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Patient Name / ID</label>
+            <input id="patientNameInput" type="text" value="J. Doe (PT-2048)" class="w-full bg-slate-900/90 border border-clinical-border rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Assessment / Phase</label>
+            <input id="sessionPhaseInput" type="text" value="Post-Op Week 4 — ACL Rehab" class="w-full bg-slate-900/90 border border-clinical-border rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500" />
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="resetMinMax()" class="flex-1 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-clinical-border transition">
+            Reset Min/Max
+          </button>
+          <button onclick="exportCSV()" class="flex-1 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 transition">
+            Export CSV
+          </button>
+          <button onclick="openClinicalReport()" class="flex-1 px-3 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-cyan-600 to-emerald-600 hover:from-cyan-500 hover:to-emerald-500 text-white shadow-lg shadow-cyan-500/15 transition">
+            Clinical Report
+          </button>
+        </div>
+      </div>
+
+      <!-- Live ROM Metric Cards (Primary Focus Joint) -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-3">
+        <!-- Current Angle -->
+        <div class="glass-card rounded-2xl p-3.5 border-l-4 border-l-cyan-400">
+          <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wide">Current Angle (L / R)</div>
+          <div class="mt-1.5 flex items-baseline gap-2">
+            <span id="metricCurrL" class="font-mono text-2xl font-bold text-cyan-300">0.0°</span>
+            <span class="text-slate-600">/</span>
+            <span id="metricCurrR" class="font-mono text-xl font-bold text-emerald-300">0.0°</span>
+          </div>
+          <div id="metricJointSubtitle" class="text-[11px] text-slate-400 mt-1">Knee Flexion</div>
+        </div>
+
+        <!-- Min / Max ROM -->
+        <div class="glass-card rounded-2xl p-3.5 border-l-4 border-l-emerald-400">
+          <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wide">Min / Max (Left)</div>
+          <div class="mt-1.5 flex items-baseline gap-2">
+            <span id="metricMin" class="font-mono text-xl font-bold text-white">0.0°</span>
+            <span class="text-slate-500 text-xs">to</span>
+            <span id="metricMax" class="font-mono text-xl font-bold text-emerald-400">0.0°</span>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-1">Extension → Flexion Peak</div>
+        </div>
+
+        <!-- Total ROM Arc -->
+        <div class="glass-card rounded-2xl p-3.5 border-l-4 border-l-indigo-400">
+          <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wide">Total ROM Arc</div>
+          <div class="mt-1.5 flex items-baseline gap-2">
+            <span id="metricArc" class="font-mono text-2xl font-bold text-white">0.0°</span>
+            <span id="metricArcTarget" class="text-[11px] text-slate-400">/ 135° norm</span>
+          </div>
+          <div class="w-full h-1.5 bg-slate-800 rounded-full mt-2 overflow-hidden">
+            <div id="metricArcBar" class="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-150" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Bilateral Symmetry Deficit -->
+        <div class="glass-card rounded-2xl p-3.5 border-l-4 border-l-amber-400">
+          <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wide">L/R Symmetry Deficit</div>
+          <div class="mt-1.5 flex items-baseline gap-2">
+            <span id="metricSymmetry" class="font-mono text-2xl font-bold text-emerald-400">0.0%</span>
+            <span id="metricSymStatus" class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">BALANCED</span>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-1">Bilateral angular variance</div>
+        </div>
+      </div>
+
+      <!-- Clinical ROM Reference Table -->
+      <div class="glass-card rounded-2xl p-4 flex-1 flex flex-col">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-bold text-white">Orthopedic Range of Motion (ROM)</h2>
+          <span class="text-[11px] text-slate-400">AAOS Clinical Reference</span>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-clinical-border text-[11px] uppercase tracking-wider text-slate-400">
+                <th class="py-2 pr-2 font-semibold">Joint</th>
+                <th class="py-2 px-2 font-semibold">Live</th>
+                <th class="py-2 px-2 font-semibold">Min–Max</th>
+                <th class="py-2 px-2 font-semibold">Normal</th>
+                <th class="py-2 pl-2 font-semibold text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody id="romTableBody" class="divide-y divide-clinical-border/60 text-xs">
+              <!-- Populated dynamically via JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </aside>
+  </main>
+
+  <!-- ==================== FOOTER DISCLAIMER ==================== -->
+  <footer class="border-t border-clinical-border bg-slate-950/60 py-3 px-4 text-center">
+    <p class="text-[11px] text-slate-500 max-w-4xl mx-auto">
+      <strong class="text-slate-400">Clinical Prototype Disclaimer:</strong> OrthoVision AI is an AI-assisted kinematic tracking prototype intended for educational, biomechanical research, and rehabilitation progress monitoring. It is not a certified medical diagnostic device and should not replace goniometric evaluation by a licensed orthopedic specialist or physical therapist.
+    </p>
+  </footer>
+
+  <!-- ==================== CLINICAL REPORT MODAL ==================== -->
+  <div id="reportModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div id="printReportArea" class="bg-slate-900 border border-clinical-border rounded-2xl max-w-3xl w-full p-6 shadow-2xl my-auto">
+      <div class="flex items-start justify-between border-b border-clinical-border pb-4 mb-4">
+        <div>
+          <h2 class="text-xl font-bold text-white">OrthoVision AI — Clinical ROM Assessment Report</h2>
+          <p class="text-xs text-slate-400 mt-1" id="reportMetaLine">Patient: -- | Session: -- | Date: --</p>
+        </div>
+        <button onclick="closeClinicalReport()" class="no-print text-slate-400 hover:text-white bg-slate-800 px-2.5 py-1 rounded-lg text-sm">✕</button>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
+        <div class="rounded-xl overflow-hidden border border-clinical-border bg-slate-950">
+          <img id="reportSnapshotImg" src="" alt="Clinical posture snapshot" class="w-full h-48 object-contain" />
+        </div>
+        <div class="flex flex-col justify-between bg-slate-950/60 rounded-xl p-4 border border-clinical-border">
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-cyan-400 mb-2">Executive Kinematic Summary</h3>
+            <p id="reportSummaryText" class="text-xs text-slate-300 leading-relaxed"></p>
+          </div>
+          <div class="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-clinical-border">
+            <div>
+              <span class="text-[10px] text-slate-400 uppercase">Primary Joint</span>
+              <div id="reportPrimaryJoint" class="text-sm font-bold text-white">--</div>
+            </div>
+            <div>
+              <span class="text-[10px] text-slate-400 uppercase">Symmetry Deficit</span>
+              <div id="reportSymDeficit" class="text-sm font-bold text-emerald-400">--</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto mb-5">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="border-b border-clinical-border text-slate-400 uppercase text-[10px]">
+              <th class="py-2">Joint</th>
+              <th class="py-2">Min Angle</th>
+              <th class="py-2">Max Angle</th>
+              <th class="py-2">ROM Arc</th>
+              <th class="py-2">Clinical Norm</th>
+              <th class="py-2 text-right">Assessment</th>
+            </tr>
+          </thead>
+          <tbody id="reportTableBody" class="divide-y divide-clinical-border/60 text-slate-200"></tbody>
+        </table>
+      </div>
+
+      <div class="no-print flex items-center justify-end gap-3 pt-2 border-t border-clinical-border">
+        <button onclick="closeClinicalReport()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition">Close</button>
+        <button onclick="window.print()" class="px-5 py-2 rounded-xl text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white transition flex items-center gap-2">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          Print / Save PDF
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== APPLICATION LOGIC ==================== -->
+  <script>
+    /**
+     * ============================================================================
+     * ORTHOVISION AI — CORE KINEMATICS & POSE ESTIMATION ENGINE
+     * ============================================================================
+     */
+
+    // Clinical Orthopedic Joint Definitions (MediaPipe 33-Keypoint Indices)
+    // Flexion convention:
+    // - Knee, Hip, Elbow: 180 - internalAngle (so straight = 0°, bent = higher°)
+    // - Shoulder: internalAngle between Hip-Shoulder-Elbow (arm down = 0°, arm overhead = 180°)
+    // - Ankle: internalAngle - 90 offset (neutral 90° = 0° dorsiflexion)
+    const JOINT_CONFIG = {
+      leftKnee:      { label: 'Left Knee',      group: 'knee',     side: 'L', pts: [23, 25, 27], mode: 'flexion', normMin: 0, normMax: 135, warnMax: 145 },
+      rightKnee:     { label: 'Right Knee',     group: 'knee',     side: 'R', pts: [24, 26, 28], mode: 'flexion', normMin: 0, normMax: 135, warnMax: 145 },
+      leftHip:       { label: 'Left Hip',       group: 'hip',      side: 'L', pts: [11, 23, 25], mode: 'flexion', normMin: 0, normMax: 120, warnMax: 135 },
+      rightHip:      { label: 'Right Hip',      group: 'hip',      side: 'R', pts: [12, 24, 26], mode: 'flexion', normMin: 0, normMax: 120, warnMax: 135 },
+      leftShoulder:  { label: 'Left Shoulder',  group: 'shoulder', side: 'L', pts: [23, 11, 13], mode: 'direct',  normMin: 0, normMax: 180, warnMax: 185 },
+      rightShoulder: { label: 'Right Shoulder', group: 'shoulder', side: 'R', pts: [24, 12, 14], mode: 'direct',  normMin: 0, normMax: 180, warnMax: 185 },
+      leftElbow:     { label: 'Left Elbow',     group: 'elbow',    side: 'L', pts: [11, 13, 15], mode: 'flexion', normMin: 0, normMax: 145, warnMax: 155 },
+      rightElbow:    { label: 'Right Elbow',    group: 'elbow',    side: 'R', pts: [12, 14, 16], mode: 'flexion', normMin: 0, normMax: 145, warnMax: 155 },
+      leftAnkle:     { label: 'Left Ankle',     group: 'ankle',    side: 'L', pts: [25, 27, 31], mode: 'ankle',   normMin: 0, normMax: 50,  warnMax: 65  },
+      rightAnkle:    { label: 'Right Ankle',    group: 'ankle',    side: 'R', pts: [26, 28, 32], mode: 'ankle',   normMin: 0, normMax: 50,  warnMax: 65  },
+    };
+
+    // Skeleton bone connections for drawing
+    const SKELETON_CONNECTIONS = [
+      [11, 12], [11, 23], [12, 24], [23, 24], // Torso
+      [11, 13], [13, 15],                     // Left Arm
+      [12, 14], [14, 16],                     // Right Arm
+      [23, 25], [25, 27], [27, 31],           // Left Leg
+      [24, 26], [26, 28], [28, 32],           // Right Leg
+    ];
+
+    // Application State
+    const state = {
+      mode: 'demo',            // 'demo' | 'camera' | 'upload'
+      focusJoint: 'full',      // 'full' | 'knee' | 'hip' | 'shoulder' | 'elbow'
+      smoothing: 0.35,         // EMA alpha factor (0 = raw, 0.9 = heavy smooth)
+      showSkeleton: true,
+      mirrorCamera: true,
+      isFrozen: false,
+      facingMode: 'user',
+      cameraActive: false,
+      mediaStream: null,
+      poseDetector: null,
+      poseReady: false,
+
+      // Demo simulator state
+      demoExercise: 'squat',   // 'squat' | 'kneeFlexion' | 'armRaise' | 'manual'
+      demoPaused: false,
+      demoTime: 0,
+      draggingLandmarkIdx: null,
+      manualLandmarks: null,
+
+      // Upload state
+      uploadType: null,        // 'image' | 'video'
+
+      // Live Kinematics Telemetry
+      smoothedAngles: {},
+      minAngles: {},
+      maxAngles: {},
+      history: [],             // Rolling buffer for chart: { t, L, R }
+      csvLog: [],              // Full session log for CSV export
+      lastLandmarks: null,
+      lastFrameTime: performance.now(),
+      fps: 60,
+    };
+
+    // Initialize min/max trackers
+    function initTrackers() {
+      Object.keys(JOINT_CONFIG).forEach(key => {
+        state.smoothedAngles[key] = 0;
+        state.minAngles[key] = Infinity;
+        state.maxAngles[key] = -Infinity;
+      });
+      state.history = [];
+      state.csvLog = [];
+    }
+    initTrackers();
+
+    // DOM Elements
+    const canvas = document.getElementById('poseCanvas');
+    const ctx = canvas.getContext('2d');
+    const chartCanvas = document.getElementById('telemetryChart');
+    const chartCtx = chartCanvas.getContext('2d');
+    const webcamVideo = document.getElementById('webcamVideo');
+    const uploadedVideo = document.getElementById('uploadedVideo');
+    const uploadedImage = document.getElementById('uploadedImage');
+
+    /**
+     * ============================================================================
+     * GEOMETRIC VECTOR ANGLE CALCULATION
+     * ============================================================================
+     */
+    function calculateJointAngle(a, b, c, mode = 'flexion') {
+      if (!a || !b || !c) return null;
+      // Vector BA and BC
+      const baX = a.x - b.x;
+      const baY = a.y - b.y;
+      const bcX = c.x - b.x;
+      const bcY = c.y - b.y;
+
+      const dot = baX * bcX + baY * bcY;
+      const magBA = Math.hypot(baX, baY);
+      const magBC = Math.hypot(bcX, bcY);
+      if (magBA < 1e-6 || magBC < 1e-6) return 0;
+
+      const cosTheta = Math.max(-1, Math.min(1, dot / (magBA * magBC)));
+      const internalDeg = Math.acos(cosTheta) * (180 / Math.PI);
+
+      if (mode === 'flexion') {
+        return Math.max(0, 180 - internalDeg);
+      } else if (mode === 'ankle') {
+        return Math.abs(90 - internalDeg);
+      }
+      return internalDeg; // 'direct' (e.g., shoulder abduction)
+    }
+
+    /**
+     * Evaluate clinical ROM status color & label
+     */
+    function getROMStatus(angle, cfg) {
+      if (angle > cfg.warnMax) {
+        return { status: 'ALERT', color: '#f43f5e', badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/40' };
+      }
+      if (angle > cfg.normMax) {
+        return { status: 'CAUTION', color: '#f59e0b', badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+      }
+      return { status: 'NORMAL', color: '#10b981', badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
+    }
+
+    /**
+     * ============================================================================
+     * MEDIAPIPE POSE INITIALIZATION (WITH GRACEFUL FALLBACK)
+     * ============================================================================
+     */
+    function initMediaPipe() {
+      try {
+        if (typeof Pose === 'undefined') {
+          showToast('Offline / Fallback Mode', 'MediaPipe CDN unavailable. Interactive Demo Simulator is active.', 'amber');
+          return;
+        }
+        state.poseDetector = new Pose({
+          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+        });
+        state.poseDetector.setOptions({
+          modelComplexity: 1,
+          smoothLandmarks: true,
+          enableSegmentation: false,
+          minDetectionConfidence: 0.5,
+          minTrackingConfidence: 0.5
+        });
+        state.poseDetector.onResults(onMediaPipeResults);
+        state.poseReady = true;
+      } catch (err) {
+        console.warn('MediaPipe init failed:', err);
+        showToast('AI Engine Notice', 'Could not initialize MediaPipe Pose. Demo Simulator remains available.', 'amber');
+      }
+    }
+
+    function onMediaPipeResults(results) {
+      if (state.isFrozen) return;
+      if (results.poseLandmarks) {
+        state.lastLandmarks = results.poseLandmarks;
+      }
+      renderFrame(results.image, results.poseLandmarks);
+    }
+
+    /**
+     * ============================================================================
+     * INTERACTIVE BIOMECHANICAL DEMO SIMULATOR (33-KEYPOINT SYNTHETIC MODEL)
+     * ============================================================================
+     */
+    function generateDemoLandmarks(t, exercise) {
+      // Create 33 normalized landmarks (0..1) representing a clinical patient
+      const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 1 }));
+      const phase = (Math.sin(t * 1.8) + 1) / 2; // Smooth 0..1 oscillation
+
+      if (exercise === 'squat') {
+        // Side-3/4 clinical squat view
+        const drop = phase * 0.19;
+        const kneeFwd = phase * 0.09;
+        const hipBack = phase * 0.08;
+
+        // Head / Nose
+        lm[0] = { x: 0.52 + hipBack * 0.3, y: 0.16 + drop, visibility: 1 };
+        // Shoulders (11 L, 12 R)
+        lm[11] = { x: 0.46 + hipBack * 0.2, y: 0.27 + drop, visibility: 1 };
+        lm[12] = { x: 0.56 + hipBack * 0.2, y: 0.27 + drop, visibility: 1 };
+        // Elbows (13 L, 14 R) — arms extended forward for balance
+        lm[13] = { x: 0.36 - phase * 0.06, y: 0.33 + drop - phase * 0.04, visibility: 1 };
+        lm[14] = { x: 0.64 + phase * 0.04, y: 0.33 + drop - phase * 0.04, visibility: 1 };
+        // Wrists (15 L, 16 R)
+        lm[15] = { x: 0.27 - phase * 0.07, y: 0.34 + drop - phase * 0.06, visibility: 1 };
+        lm[16] = { x: 0.72 + phase * 0.04, y: 0.34 + drop - phase * 0.06, visibility: 1 };
+        // Hips (23 L, 24 R)
+        lm[23] = { x: 0.45 + hipBack, y: 0.51 + drop, visibility: 1 };
+        lm[24] = { x: 0.55 + hipBack, y: 0.51 + drop, visibility: 1 };
+        // Knees (25 L, 26 R) — slight realistic 4% asymmetry
+        lm[25] = { x: 0.44 - kneeFwd, y: 0.70 + drop * 0.22, visibility: 1 };
+        lm[26] = { x: 0.56 - kneeFwd * 0.92, y: 0.70 + drop * 0.20, visibility: 1 };
+        // Ankles (27 L, 28 R)
+        lm[27] = { x: 0.45, y: 0.89, visibility: 1 };
+        lm[28] = { x: 0.56, y: 0.89, visibility: 1 };
+        // Feet (31 L, 32 R)
+        lm[31] = { x: 0.40, y: 0.91, visibility: 1 };
+        lm[32] = { x: 0.51, y: 0.91, visibility: 1 };
+      } else if (exercise === 'kneeFlexion') {
+        // Seated / Rehab Knee Flexion
+        const swing = phase * 1.15; // radians
+        lm[0]  = { x: 0.42, y: 0.18, visibility: 1 };
+        lm[11] = { x: 0.40, y: 0.29, visibility: 1 };
+        lm[12] = { x: 0.47, y: 0.29, visibility: 1 };
+        lm[13] = { x: 0.38, y: 0.43, visibility: 1 };
+        lm[14] = { x: 0.49, y: 0.43, visibility: 1 };
+        lm[15] = { x: 0.44, y: 0.52, visibility: 1 };
+        lm[16] = { x: 0.54, y: 0.52, visibility: 1 };
+        lm[23] = { x: 0.41, y: 0.54, visibility: 1 };
+        lm[24] = { x: 0.48, y: 0.54, visibility: 1 };
+        lm[25] = { x: 0.56, y: 0.56, visibility: 1 };
+        lm[26] = { x: 0.62, y: 0.56, visibility: 1 };
+        // Lower leg swinging from bent to extended
+        const len = 0.25;
+        lm[27] = { x: lm[25].x + Math.sin(swing) * len, y: lm[25].y + Math.cos(swing) * len, visibility: 1 };
+        lm[28] = { x: lm[26].x + Math.sin(swing * 0.92) * len, y: lm[26].y + Math.cos(swing * 0.92) * len, visibility: 1 };
+        lm[31] = { x: lm[27].x + 0.05, y: lm[27].y + 0.02, visibility: 1 };
+        lm[32] = { x: lm[28].x + 0.05, y: lm[28].y + 0.02, visibility: 1 };
+      } else if (exercise === 'armRaise') {
+        // Frontal Shoulder Abduction & Elbow Flexion
+        const armAngle = 0.2 + phase * 2.55; // radians from downward
+        lm[0]  = { x: 0.50, y: 0.16, visibility: 1 };
+        lm[11] = { x: 0.43, y: 0.28, visibility: 1 };
+        lm[12] = { x: 0.57, y: 0.28, visibility: 1 };
+        // Left arm raising
+        lm[13] = { x: lm[11].x - Math.sin(armAngle) * 0.14, y: lm[11].y + Math.cos(armAngle) * 0.14, visibility: 1 };
+        lm[15] = { x: lm[13].x - Math.sin(armAngle - 0.15) * 0.13, y: lm[13].y + Math.cos(armAngle - 0.15) * 0.13, visibility: 1 };
+        // Right arm raising (slightly restricted for clinical realism)
+        const rAngle = 0.2 + phase * 2.35;
+        lm[14] = { x: lm[12].x + Math.sin(rAngle) * 0.14, y: lm[12].y + Math.cos(rAngle) * 0.14, visibility: 1 };
+        lm[16] = { x: lm[14].x + Math.sin(rAngle - 0.18) * 0.13, y: lm[14].y + Math.cos(rAngle - 0.18) * 0.13, visibility: 1 };
+        // Standing lower body
+        lm[23] = { x: 0.45, y: 0.54, visibility: 1 };
+        lm[24] = { x: 0.55, y: 0.54, visibility: 1 };
+        lm[25] = { x: 0.45, y: 0.73, visibility: 1 };
+        lm[26] = { x: 0.55, y: 0.73, visibility: 1 };
+        lm[27] = { x: 0.45, y: 0.90, visibility: 1 };
+        lm[28] = { x: 0.55, y: 0.90, visibility: 1 };
+        lm[31] = { x: 0.42, y: 0.92, visibility: 1 };
+        lm[32] = { x: 0.58, y: 0.92, visibility: 1 };
+      }
+      return lm;
+    }
+
+    /**
+     * ============================================================================
+     * RENDERING: CANVAS OVERLAY, SKELETON, ANGLE ARCS & CLINICAL BADGES
+     * ============================================================================
+     */
+    function resizeCanvases() {
+      const rect = document.getElementById('canvasContainer').getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        canvas.width = Math.round(rect.width * window.devicePixelRatio);
+        canvas.height = Math.round(rect.height * window.devicePixelRatio);
+      }
+      const cRect = chartCanvas.parentElement.getBoundingClientRect();
+      if (cRect.width > 0 && cRect.height > 0) {
+        chartCanvas.width = Math.round(cRect.width * window.devicePixelRatio);
+        chartCanvas.height = Math.round(cRect.height * window.devicePixelRatio);
+      }
+    }
+
+    function renderFrame(sourceImage, landmarks) {
+      const w = canvas.width;
+      const h = canvas.height;
+      const dpr = window.devicePixelRatio || 1;
+      ctx.save();
+      ctx.clearRect(0, 0, w, h);
+
+      // 1. Draw Background (Camera/Upload Image OR Clinical Blueprint Grid for Demo)
+      if (sourceImage) {
+        ctx.save();
+        if (state.mode === 'camera' && state.mirrorCamera) {
+          ctx.translate(w, 0);
+          ctx.scale(-1, 1);
+        }
+        // Aspect-fit cover
+        const imgW = sourceImage.videoWidth || sourceImage.naturalWidth || w;
+        const imgH = sourceImage.videoHeight || sourceImage.naturalHeight || h;
+        const scale = Math.max(w / imgW, h / imgH);
+        const drawW = imgW * scale;
+        const drawH = imgH * scale;
+        ctx.drawImage(sourceImage, (w - drawW) / 2, (h - drawH) / 2, drawW, drawH);
+        ctx.restore();
+        // Subtle clinical vignette for badge readability
+        ctx.fillStyle = 'rgba(7, 12, 22, 0.22)';
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        // Clinical Blueprint Grid Background for Demo Mode
+        ctx.fillStyle = '#070d19';
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.strokeStyle = 'rgba(6, 182, 212, 0.08)';
+        ctx.lineWidth = 1 * dpr;
+        const step = 36 * dpr;
+        for (let x = 0; x < w; x += step) {
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+        }
+        for (let y = 0; y < h; y += step) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+        }
+        // Floor reference line
+        ctx.strokeStyle = 'rgba(6, 182, 212, 0.25)';
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.1, h * 0.92);
+        ctx.lineTo(w * 0.9, h * 0.92);
+        ctx.stroke();
+      }
+
+      if (!landmarks || landmarks.length < 33) {
+        ctx.restore();
+        return;
+      }
+
+      // Helper to map normalized landmark to canvas coordinates
+      const toPt = (idx) => {
+        const l = landmarks[idx];
+        let nx = l.x;
+        if (state.mode === 'camera' && state.mirrorCamera) nx = 1 - nx;
+        return { x: nx * w, y: l.y * h, v: l.visibility ?? 1 };
+      };
+
+      // 2. Compute & Smooth All Joint Angles
+      const currentAngles = {};
+      Object.entries(JOINT_CONFIG).forEach(([key, cfg]) => {
+        const [iA, iB, iC] = cfg.pts;
+        const raw = calculateJointAngle(landmarks[iA], landmarks[iB], landmarks[iC], cfg.mode);
+        if (raw !== null) {
+          const prev = state.smoothedAngles[key] || raw;
+          const smoothed = prev * state.smoothing + raw * (1 - state.smoothing);
+          state.smoothedAngles[key] = smoothed;
+          currentAngles[key] = smoothed;
+
+          if (smoothed < state.minAngles[key]) state.minAngles[key] = smoothed;
+          if (smoothed > state.maxAngles[key]) state.maxAngles[key] = smoothed;
+        }
+      });
+
+      // 3. Draw Skeleton & Anatomical Overlays
+      if (state.showSkeleton) {
+        // Draw Head Silhouette in Demo Mode
+        if (state.mode === 'demo') {
+          const head = toPt(0);
+          ctx.beginPath();
+          ctx.arc(head.x, head.y, 18 * dpr, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(6, 182, 212, 0.14)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(6, 182, 212, 0.6)';
+          ctx.lineWidth = 2 * dpr;
+          ctx.stroke();
+        }
+
+        // Draw Glowing Bones
+        ctx.lineCap = 'round';
+        SKELETON_CONNECTIONS.forEach(([i, j]) => {
+          const p1 = toPt(i);
+          const p2 = toPt(j);
+          if (p1.v < 0.3 || p2.v < 0.3) return;
+
+          ctx.save();
+          ctx.shadowColor = 'rgba(6, 182, 212, 0.55)';
+          ctx.shadowBlur = 8 * dpr;
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+          ctx.lineWidth = 3.5 * dpr;
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        // Draw Angle Arcs & Degree Badges for Active Focus Joints
+        Object.entries(JOINT_CONFIG).forEach(([key, cfg]) => {
+          if (state.focusJoint !== 'full' && cfg.group !== state.focusJoint) return;
+          if (state.focusJoint === 'full' && cfg.group === 'ankle') return; // Keep full-body clean
+
+          const [iA, iB, iC] = cfg.pts;
+          const pA = toPt(iA), pB = toPt(iB), pC = toPt(iC);
+          if (pA.v < 0.3 || pB.v < 0.3 || pC.v < 0.3) return;
+
+          const angle = currentAngles[key] ?? 0;
+          const statusObj = getROMStatus(angle, cfg);
+
+          // Draw translucent angle sector arc
+          const a1 = Math.atan2(pA.y - pB.y, pA.x - pB.x);
+          const a2 = Math.atan2(pC.y - pB.y, pC.x - pB.x);
+          let diff = a2 - a1;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+
+          const radius = 24 * dpr;
+          ctx.beginPath();
+          ctx.moveTo(pB.x, pB.y);
+          ctx.arc(pB.x, pB.y, radius, a1, a1 + diff, diff < 0);
+          ctx.closePath();
+          ctx.fillStyle = statusObj.color + '33'; // 20% opacity
+          ctx.fill();
+          ctx.strokeStyle = statusObj.color;
+          ctx.lineWidth = 1.8 * dpr;
+          ctx.stroke();
+
+          // Draw crisp degree badge
+          const offsetX = cfg.side === 'L' ? -54 * dpr : 16 * dpr;
+          const offsetY = -12 * dpr;
+          const bx = Math.max(8 * dpr, Math.min(w - 64 * dpr, pB.x + offsetX));
+          const by = Math.max(20 * dpr, Math.min(h - 14 * dpr, pB.y + offsetY));
+
+          const text = `${angle.toFixed(1)}°`;
+          ctx.font = `700 ${11 * dpr}px "JetBrains Mono", monospace`;
+          const tw = ctx.measureText(text).width + 12 * dpr;
+          const th = 20 * dpr;
+
+          ctx.fillStyle = 'rgba(11, 18, 32, 0.88)';
+          ctx.strokeStyle = statusObj.color;
+          ctx.lineWidth = 1.4 * dpr;
+          ctx.beginPath();
+          ctx.roundRect(bx, by - th / 2, tw, th, 6 * dpr);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#f8fafc';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, bx + 6 * dpr, by);
+        });
+
+        // Draw Anatomical Joint Nodes
+        const keyNodes = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 31, 32];
+        keyNodes.forEach(idx => {
+          const p = toPt(idx);
+          if (p.v < 0.3) return;
+          const isDragged = state.draggingLandmarkIdx === idx;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, (isDragged ? 9 : 5.5) * dpr, 0, Math.PI * 2);
+          ctx.fillStyle = isDragged ? '#f59e0b' : '#0b1220';
+          ctx.fill();
+          ctx.strokeStyle = isDragged ? '#fef08a' : '#10b981';
+          ctx.lineWidth = 2.5 * dpr;
+          ctx.stroke();
+        });
+      }
+
+      ctx.restore();
+
+      // 4. Update Telemetry & Dashboard UI
+      updateTelemetry(currentAngles);
+    }
+
+    /**
+     * ============================================================================
+     * DASHBOARD UI & REAL-TIME CHART UPDATES
+     * ============================================================================
+     */
+    let uiFrameCounter = 0;
+
+    function updateTelemetry(angles) {
+      // Determine primary focus joint group for cards & chart
+      const primaryGroup = state.focusJoint === 'full' ? 'knee' : state.focusJoint;
+      const leftKey = 'left' + primaryGroup.charAt(0).toUpperCase() + primaryGroup.slice(1);
+      const rightKey = 'right' + primaryGroup.charAt(0).toUpperCase() + primaryGroup.slice(1);
+      const cfg = JOINT_CONFIG[leftKey];
+
+      const valL = angles[leftKey] ?? 0;
+      const valR = angles[rightKey] ?? 0;
+
+      // Push to rolling history buffer (max 140 points)
+      state.history.push({ t: performance.now(), L: valL, R: valR });
+      if (state.history.length > 140) state.history.shift();
+
+      // Log to CSV buffer every 10 frames (~6Hz)
+      uiFrameCounter++;
+      if (uiFrameCounter % 10 === 0) {
+        state.csvLog.push({
+          timestamp: new Date().toISOString(),
+          leftKnee: (angles.leftKnee ?? 0).toFixed(1),
+          rightKnee: (angles.rightKnee ?? 0).toFixed(1),
+          leftHip: (angles.leftHip ?? 0).toFixed(1),
+          rightHip: (angles.rightHip ?? 0).toFixed(1),
+          leftShoulder: (angles.leftShoulder ?? 0).toFixed(1),
+          rightShoulder: (angles.rightShoulder ?? 0).toFixed(1),
+          leftElbow: (angles.leftElbow ?? 0).toFixed(1),
+          rightElbow: (angles.rightElbow ?? 0).toFixed(1),
+        });
+      }
+
+      // Draw Live Kinematics Chart
+      drawTelemetryChart(cfg);
+
+      // Throttle DOM text updates slightly for crisp readability
+      if (uiFrameCounter % 3 !== 0) return;
+
+      document.getElementById('metricCurrL').textContent = `${valL.toFixed(1)}°`;
+      document.getElementById('metricCurrR').textContent = `${valR.toFixed(1)}°`;
+      document.getElementById('metricJointSubtitle').textContent = `${primaryGroup.charAt(0).toUpperCase() + primaryGroup.slice(1)} Flexion / ROM`;
+      document.getElementById('chartJointLabel').textContent = `${primaryGroup.charAt(0).toUpperCase() + primaryGroup.slice(1)} Kinematics`;
+
+      const minL = state.minAngles[leftKey] === Infinity ? 0 : state.minAngles[leftKey];
+      const maxL = state.maxAngles[leftKey] === -Infinity ? 0 : state.maxAngles[leftKey];
+      const arc = Math.max(0, maxL - minL);
+
+      document.getElementById('metricMin').textContent = `${minL.toFixed(1)}°`;
+      document.getElementById('metricMax').textContent = `${maxL.toFixed(1)}°`;
+      document.getElementById('metricArc').textContent = `${arc.toFixed(1)}°`;
+      document.getElementById('metricArcTarget').textContent = `/ ${cfg.normMax}° norm`;
+      document.getElementById('metricArcBar').style.width = `${Math.min(100, (arc / cfg.normMax) * 100)}%`;
+
+      // Bilateral Symmetry Deficit %
+      const maxSide = Math.max(valL, valR, 1);
+      const deficit = (Math.abs(valL - valR) / maxSide) * 100;
+      const symEl = document.getElementById('metricSymmetry');
+      const symStatus = document.getElementById('metricSymStatus');
+      symEl.textContent = `${deficit.toFixed(1)}%`;
+      if (deficit > 15) {
+        symEl.className = 'font-mono text-2xl font-bold text-rose-400';
+        symStatus.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300';
+        symStatus.textContent = 'ASYMMETRIC';
+      } else if (deficit > 8) {
+        symEl.className = 'font-mono text-2xl font-bold text-amber-400';
+        symStatus.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300';
+        symStatus.textContent = 'MILD VARIANCE';
+      } else {
+        symEl.className = 'font-mono text-2xl font-bold text-emerald-400';
+        symStatus.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300';
+        symStatus.textContent = 'BALANCED';
+      }
+
+      // Update ROM Reference Table
+      const tbody = document.getElementById('romTableBody');
+      tbody.innerHTML = Object.entries(JOINT_CONFIG).slice(0, 8).map(([key, c]) => {
+        const live = angles[key] ?? 0;
+        const mn = state.minAngles[key] === Infinity ? 0 : state.minAngles[key];
+        const mx = state.maxAngles[key] === -Infinity ? 0 : state.maxAngles[key];
+        const st = getROMStatus(live, c);
+        return `
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="py-2 pr-2 font-medium text-slate-200">${c.label}</td>
+            <td class="py-2 px-2 font-mono font-semibold text-cyan-300">${live.toFixed(1)}°</td>
+            <td class="py-2 px-2 font-mono text-slate-400">${mn.toFixed(0)}°–${mx.toFixed(0)}°</td>
+            <td class="py-2 px-2 font-mono text-slate-500">${c.normMin}°–${c.normMax}°</td>
+            <td class="py-2 pl-2 text-right">
+              <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${st.badgeClass}">${st.status}</span>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function drawTelemetryChart(cfg) {
+      const w = chartCanvas.width;
+      const h = chartCanvas.height;
+      const dpr = window.devicePixelRatio || 1;
+      chartCtx.clearRect(0, 0, w, h);
+
+      const padL = 36 * dpr, padR = 12 * dpr, padT = 12 * dpr, padB = 18 * dpr;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+      const maxY = 180;
+
+      const yForDeg = (deg) => padT + plotH - (Math.min(maxY, Math.max(0, deg)) / maxY) * plotH;
+
+      // Shaded Normal ROM Band
+      const yTop = yForDeg(cfg.normMax);
+      const yBot = yForDeg(cfg.normMin);
+      chartCtx.fillStyle = 'rgba(16, 185, 129, 0.10)';
+      chartCtx.fillRect(padL, yTop, plotW, yBot - yTop);
+      chartCtx.strokeStyle = 'rgba(16, 185, 129, 0.35)';
+      chartCtx.setLineDash([4 * dpr, 4 * dpr]);
+      chartCtx.beginPath();
+      chartCtx.moveTo(padL, yTop); chartCtx.lineTo(w - padR, yTop);
+      chartCtx.stroke();
+      chartCtx.setLineDash([]);
+
+      // Horizontal Grid Lines & Y-Axis Labels
+      chartCtx.font = `500 ${10 * dpr}px "JetBrains Mono", monospace`;
+      chartCtx.fillStyle = '#64748b';
+      chartCtx.textBaseline = 'middle';
+      [0, 45, 90, 135, 180].forEach(deg => {
+        const y = yForDeg(deg);
+        chartCtx.strokeStyle = 'rgba(30, 48, 80, 0.6)';
+        chartCtx.lineWidth = 1 * dpr;
+        chartCtx.beginPath();
+        chartCtx.moveTo(padL, y); chartCtx.lineTo(w - padR, y);
+        chartCtx.stroke();
+        chartCtx.fillText(`${deg}°`, 4 * dpr, y);
+      });
+
+      if (state.history.length < 2) return;
+
+      // Plot Left (Cyan) and Right (Emerald) Trajectories
+      const drawSeries = (key, color) => {
+        chartCtx.beginPath();
+        state.history.forEach((pt, idx) => {
+          const x = padL + (idx / (state.history.length - 1)) * plotW;
+          const y = yForDeg(pt[key]);
+          if (idx === 0) chartCtx.moveTo(x, y);
+          else chartCtx.lineTo(x, y);
+        });
+        chartCtx.strokeStyle = color;
+        chartCtx.lineWidth = 2.2 * dpr;
+        chartCtx.stroke();
+      };
+
+      drawSeries('L', '#06b6d4');
+      drawSeries('R', '#10b981');
+    }
+
+    /**
+     * ============================================================================
+     * INTERACTIVE CANVAS DRAG-AND-DROP (FOR MANUAL DEMO MODE)
+     * ============================================================================
+     */
+    function getCanvasNormCoords(e) {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      return {
+        x: Math.max(0.02, Math.min(0.98, (clientX - rect.left) / rect.width)),
+        y: Math.max(0.02, Math.min(0.98, (clientY - rect.top) / rect.height))
+      };
+    }
+
+    function handlePointerDown(e) {
+      if (state.mode !== 'demo' || state.demoExercise !== 'manual' || !state.manualLandmarks) return;
+      const pt = getCanvasNormCoords(e);
+      let closestIdx = null;
+      let minDist = 0.055; // Touch-friendly hit radius
+      [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 31, 32].forEach(idx => {
+        const l = state.manualLandmarks[idx];
+        const d = Math.hypot(l.x - pt.x, l.y - pt.y);
+        if (d < minDist) {
+          minDist = d;
+          closestIdx = idx;
+        }
+      });
+      if (closestIdx !== null) {
+        state.draggingLandmarkIdx = closestIdx;
+        e.preventDefault();
+      }
+    }
+
+    function handlePointerMove(e) {
+      if (state.draggingLandmarkIdx === null || !state.manualLandmarks) return;
+      const pt = getCanvasNormCoords(e);
+      state.manualLandmarks[state.draggingLandmarkIdx].x = pt.x;
+      state.manualLandmarks[state.draggingLandmarkIdx].y = pt.y;
+      e.preventDefault();
+    }
+
+    function handlePointerUp() {
+      state.draggingLandmarkIdx = null;
+    }
+
+    canvas.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('mousemove', handlePointerMove);
+    window.addEventListener('mouseup', handlePointerUp);
+    canvas.addEventListener('touchstart', handlePointerDown, { passive: false });
+    window.addEventListener('touchmove', handlePointerMove, { passive: false });
+    window.addEventListener('touchend', handlePointerUp);
+
+    /**
+     * ============================================================================
+     * CAMERA, UPLOAD & MODE SWITCHING CONTROLS
+     * ============================================================================
+     */
+    function switchMode(newMode) {
+      if (state.mode === 'camera' && newMode !== 'camera') {
+        stopCamera();
+      }
+      state.mode = newMode;
+      state.isFrozen = false;
+      document.getElementById('freezeBadge').classList.add('hidden');
+
+      // Update Mode Buttons
+      const activeCls = 'px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1.5';
+      const inactiveCls = 'px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-400 hover:text-white flex items-center gap-1.5';
+      document.getElementById('modeCameraBtn').className = newMode === 'camera' ? activeCls : inactiveCls;
+      document.getElementById('modeDemoBtn').className = newMode === 'demo' ? activeCls : inactiveCls;
+      document.getElementById('modeUploadBtn').className = newMode === 'upload' ? activeCls : inactiveCls;
+
+      // Toggle Toolbars
+      document.getElementById('demoControls').classList.toggle('hidden', newMode !== 'demo');
+      document.getElementById('cameraControls').classList.toggle('hidden', newMode !== 'camera');
+      document.getElementById('uploadControls').classList.toggle('hidden', newMode !== 'upload');
+      document.getElementById('uploadPlaceholder').classList.toggle('hidden', !(newMode === 'upload' && !state.uploadType));
+      document.getElementById('dragHintBadge').classList.toggle('hidden', !(newMode === 'demo' && state.demoExercise === 'manual'));
+
+      if (newMode === 'demo') {
+        setStatus('Demo Simulator Active', 'emerald');
+      } else if (newMode === 'camera') {
+        setStatus('Camera Ready', 'amber');
+        startCamera();
+      } else if (newMode === 'upload') {
+        setStatus('Upload Mode', 'cyan');
+      }
+    }
+
+    async function startCamera() {
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('Browser camera API unavailable.');
+        }
+        stopCamera();
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: state.facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        state.mediaStream = stream;
+        webcamVideo.srcObject = stream;
+        await webcamVideo.play();
+        state.cameraActive = true;
+        document.getElementById('startStopCamBtn').textContent = 'Stop Camera';
+        document.getElementById('startStopCamBtn').className = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition';
+        setStatus('Live AI Tracking', 'emerald');
+      } catch (err) {
+        console.error(err);
+        showToast('Camera Access Denied', 'Could not access webcam. Switching back to Interactive Demo Simulator.', 'amber');
+        switchMode('demo');
+      }
+    }
+
+    function stopCamera() {
+      if (state.mediaStream) {
+        state.mediaStream.getTracks().forEach(t => t.stop());
+        state.mediaStream = null;
+      }
+      state.cameraActive = false;
+      document.getElementById('startStopCamBtn').textContent = 'Start Camera';
+      document.getElementById('startStopCamBtn').className = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition';
+    }
+
+    function toggleCamera() {
+      if (state.cameraActive) {
+        stopCamera();
+        setStatus('Camera Paused', 'amber');
+      } else {
+        startCamera();
+      }
+    }
+
+    function switchFacingMode() {
+      state.facingMode = state.facingMode === 'user' ? 'environment' : 'user';
+      if (state.cameraActive) startCamera();
+    }
+
+    function toggleMirror() {
+      state.mirrorCamera = !state.mirrorCamera;
+      const btn = document.getElementById('mirrorBtn');
+      btn.textContent = `Mirror: ${state.mirrorCamera ? 'ON' : 'OFF'}`;
+    }
+
+    function toggleSkeleton() {
+      state.showSkeleton = !state.showSkeleton;
+      const btn = document.getElementById('skeletonToggleBtn');
+      btn.textContent = `Skeleton: ${state.showSkeleton ? 'ON' : 'OFF'}`;
+    }
+
+    function toggleFreezeFrame() {
+      state.isFrozen = !state.isFrozen;
+      document.getElementById('freezeBadge').classList.toggle('hidden', !state.isFrozen);
+      document.getElementById('freezeBtn').textContent = state.isFrozen ? 'Resume' : 'Freeze';
+    }
+
+    function setDemoExercise(ex) {
+      state.demoExercise = ex;
+      if (ex === 'manual') {
+        state.manualLandmarks = generateDemoLandmarks(0.6, 'squat');
+        document.getElementById('dragHintBadge').classList.remove('hidden');
+      } else {
+        document.getElementById('dragHintBadge').classList.add('hidden');
+      }
+      resetMinMax();
+    }
+
+    function toggleDemoPause() {
+      state.demoPaused = !state.demoPaused;
+      document.getElementById('demoPauseBtn').textContent = state.demoPaused ? 'Play' : 'Pause';
+    }
+
+    function setFocusJoint(joint) {
+      state.focusJoint = joint;
+      document.querySelectorAll('.focus-btn').forEach(btn => {
+        const isActive = btn.dataset.focus === joint;
+        btn.className = isActive
+          ? 'focus-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 transition'
+          : 'focus-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800/80 text-slate-400 hover:text-white border border-clinical-border transition';
+      });
+      state.history = [];
+    }
+
+    function updateSmoothing(val) {
+      state.smoothing = parseFloat(val);
+      document.getElementById('smoothingValue').textContent = state.smoothing.toFixed(2);
+    }
+
+    function handleMediaUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      document.getElementById('uploadPlaceholder').classList.add('hidden');
+
+      if (file.type.startsWith('image/')) {
+        state.uploadType = 'image';
+        uploadedVideo.pause();
+        uploadedImage.onload = async () => {
+          if (state.poseReady && state.poseDetector) {
+            await state.poseDetector.send({ image: uploadedImage });
+          } else {
+            renderFrame(uploadedImage, null);
+          }
+        };
+        uploadedImage.src = url;
+        setStatus('Image Analyzed', 'cyan');
+      } else if (file.type.startsWith('video/')) {
+        state.uploadType = 'video';
+        uploadedVideo.src = url;
+        uploadedVideo.play();
+        setStatus('Analyzing Video', 'emerald');
+      }
+    }
+
+    /**
+     * ============================================================================
+     * EXPORT CSV & CLINICAL REPORT MODAL
+     * ============================================================================
+     */
+    function resetMinMax() {
+      initTrackers();
+      showToast('Counters Reset', 'Min/Max ROM counters and telemetry history cleared.', 'cyan');
+    }
+
+    function exportCSV() {
+      if (state.csvLog.length === 0) {
+        showToast('No Telemetry Data', 'Wait a moment for joint angle data to be recorded.', 'amber');
+        return;
+      }
+      const headers = Object.keys(state.csvLog[0]).join(',');
+      const rows = state.csvLog.map(r => Object.values(r).join(',')).join('\n');
+      const blob = new Blob([`${headers}\n${rows}`], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `OrthoVision_ROM_${Date.now()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('CSV Exported', `Downloaded ${state.csvLog.length} kinematic telemetry samples.`, 'emerald');
+    }
+
+    function openClinicalReport() {
+      const patient = document.getElementById('patientNameInput').value || 'Unnamed Patient';
+      const phase = document.getElementById('sessionPhaseInput').value || 'General Assessment';
+      document.getElementById('reportMetaLine').textContent = `Patient: ${patient} | Session: ${phase} | Date: ${new Date().toLocaleString()}`;
+      document.getElementById('reportSnapshotImg').src = canvas.toDataURL('image/png');
+
+      const primaryGroup = state.focusJoint === 'full' ? 'knee' : state.focusJoint;
+      document.getElementById('reportPrimaryJoint').textContent = primaryGroup.toUpperCase() + ' ROM';
+      document.getElementById('reportSymDeficit').textContent = document.getElementById('metricSymmetry').textContent;
+      document.getElementById('reportSummaryText').textContent =
+        `Automated optical pose kinematics analysis completed for ${patient} (${phase}). ` +
+        `Primary joint focus: ${primaryGroup.toUpperCase()}. Observed bilateral symmetry variance is ` +
+        `${document.getElementById('metricSymmetry').textContent}. Refer to the goniometric ROM table below for peak flexion/extension metrics.`;
+
+      const tbody = document.getElementById('reportTableBody');
+      tbody.innerHTML = Object.entries(JOINT_CONFIG).slice(0, 8).map(([key, c]) => {
+        const mn = state.minAngles[key] === Infinity ? 0 : state.minAngles[key];
+        const mx = state.maxAngles[key] === -Infinity ? 0 : state.maxAngles[key];
+        const arc = Math.max(0, mx - mn);
+        const st = getROMStatus(mx, c);
+        return `
+          <tr>
+            <td class="py-2 font-medium">${c.label}</td>
+            <td class="py-2 font-mono">${mn.toFixed(1)}°</td>
+            <td class="py-2 font-mono">${mx.toFixed(1)}°</td>
+            <td class="py-2 font-mono font-bold">${arc.toFixed(1)}°</td>
+            <td class="py-2 font-mono text-slate-400">${c.normMin}°–${c.normMax}°</td>
+            <td class="py-2 text-right font-semibold">${st.status}</td>
+          </tr>
+        `;
+      }).join('');
+
+      document.getElementById('reportModal').classList.remove('hidden');
+    }
+
+    function closeClinicalReport() {
+      document.getElementById('reportModal').classList.add('hidden');
+    }
+
+    /**
+     * ============================================================================
+     * UI HELPERS (STATUS PILL & TOAST NOTIFICATIONS)
+     * ============================================================================
+     */
+    function setStatus(text, color) {
+      const pill = document.getElementById('statusPill');
+      const dot = document.getElementById('statusDot');
+      document.getElementById('statusText').textContent = text;
+      const styles = {
+        emerald: ['bg-emerald-500/10 border-emerald-500/30 text-emerald-300', 'bg-emerald-400'],
+        amber:   ['bg-amber-500/10 border-amber-500/30 text-amber-300', 'bg-amber-400'],
+        cyan:    ['bg-cyan-500/10 border-cyan-500/30 text-cyan-300', 'bg-cyan-400']
+      };
+      const [pCls, dCls] = styles[color] || styles.cyan;
+      pill.className = `flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-medium ${pCls}`;
+      dot.className = `w-2 h-2 rounded-full pulse-live ${dCls}`;
+    }
+
+    let toastTimer = null;
+    function showToast(title, message, type = 'cyan') {
+      document.getElementById('toastTitle').textContent = title;
+      document.getElementById('toastMessage').textContent = message;
+      const banner = document.getElementById('toastBanner');
+      banner.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => banner.classList.add('hidden'), 4500);
+    }
+
+    function hideToast() {
+      document.getElementById('toastBanner').classList.add('hidden');
+    }
+
+    /**
+     * ============================================================================
+     * MAIN ANIMATION LOOP
+     * ============================================================================
+     */
+    let processingPose = false;
+
+    async function mainLoop(now) {
+      const dt = (now - state.lastFrameTime) / 1000;
+      state.lastFrameTime = now;
+      if (dt > 0) {
+        state.fps = Math.round(state.fps * 0.9 + (1 / dt) * 0.1);
+        document.getElementById('fpsBadge').textContent = `${state.fps} FPS`;
+      }
+
+      if (!state.isFrozen) {
+        if (state.mode === 'demo') {
+          if (!state.demoPaused && state.demoExercise !== 'manual') {
+            state.demoTime += dt;
+          }
+          const lm = state.demoExercise === 'manual'
+            ? state.manualLandmarks
+            : generateDemoLandmarks(state.demoTime, state.demoExercise);
+          renderFrame(null, lm);
+        } else if (state.mode === 'camera' && state.cameraActive && webcamVideo.readyState >= 2) {
+          if (state.poseReady && state.poseDetector && !processingPose) {
+            processingPose = true;
+            try {
+              await state.poseDetector.send({ image: webcamVideo });
+            } catch (e) { /* ignore frame drop */ }
+            processingPose = false;
+          } else if (!state.poseReady) {
+            renderFrame(webcamVideo, null);
+          }
+        } else if (state.mode === 'upload' && state.uploadType === 'video' && uploadedVideo.readyState >= 2) {
+          if (state.poseReady && state.poseDetector && !processingPose) {
+            processingPose = true;
+            try {
+              await state.poseDetector.send({ image: uploadedVideo });
+            } catch (e) { /* ignore frame drop */ }
+            processingPose = false;
+          } else if (!state.poseReady) {
+            renderFrame(uploadedVideo, null);
+          }
+        }
+      }
+
+      requestAnimationFrame(mainLoop);
+    }
+
+    // Boot Application
+    window.addEventListener('resize', resizeCanvases);
+    window.onload = function () {
+      resizeCanvases();
+      document.getElementById('sessionTimestamp').textContent = new Date().toLocaleDateString();
+      initMediaPipe();
+      requestAnimationFrame(mainLoop);
+    };
+  </script>
+</body>
+</html>
